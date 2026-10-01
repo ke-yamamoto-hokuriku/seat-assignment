@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 北陸大学座席指定システム  Ver.2.7  2026.04.29 -->
+<!-- 北陸大学座席指定システム  Ver.2.8  2026.10.01 -->
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
@@ -33,10 +33,11 @@ body{font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;background:
 </head>
 <body>
 <div id="root"></div>
-<div style="text-align:center;padding:12px;font-size:11px;color:#999;margin-top:4px">作者：山本啓一（北陸大学）｜Ver.2.7　2026.04.29｜<a href="pharmacy_seating.html" style="color:#5c6bc0">薬学部キャンパスはこちら →</a></div>
+<div style="text-align:center;padding:12px;font-size:11px;color:#999;margin-top:4px">作者：山本啓一（北陸大学）｜Ver.2.8　2026.10.01｜<a href="pharmacy_seating.html" style="color:#5c6bc0">薬学部キャンパスはこちら →</a></div>
 <details style="max-width:720px;margin:0 auto 16px;font-size:10px;color:#aaa">
 <summary style="cursor:pointer;text-align:center;padding:4px">バージョン履歴</summary>
 <div style="padding:8px 16px;line-height:1.8;text-align:left">
+<b>Ver.2.8</b> (2026.10.01) — 学生氏名表示のフォントサイズを学籍番号と同じ9に拡大（6→9）<br>
 <b>Ver.2.7</b> (2026.04.29) — 201/202教室の画像分割出力（2分割・3分割）、302教室12行化・402独立化<br>
 <b>データ修正</b> (2026.04.29) — 302教室を10行→12行（I=7行/II=5行）に修正、402を独立教室化<br>
 <b>Ver.2.6</b> (2026.04.10) — 学籍番号表示のフォントサイズ拡大（7→9）、セル幅拡大（56→60）<br>
@@ -589,7 +590,7 @@ function App() {
             fill:isSel?"#bbdefb":isSwapped?"#e8eaf6":st?"#FFFDE7":"#fff",
             stroke:isSel?"#1565c0":isSwapped?"#5c6bc0":st?"#c5a000":"#ccc",
             strokeWidth:isSel?2:isSwapped?1.5:st?1.2:0.5}),
-          st&&ce("text",{x:x+w/2,y:y+25,textAnchor:"middle",fontSize:dispMode==="name"?"6":"9",fontWeight:"bold",fill:isSel?"#1565c0":isSwapped?"#283593":"#1a237e"},dispMode==="name"?(st.name||st.id):st.id)
+          st&&ce("text",{x:x+w/2,y:y+25,textAnchor:"middle",fontSize:"9",fontWeight:"bold",fill:isSel?"#1565c0":isSwapped?"#283593":"#1a237e"},dispMode==="name"?(st.name||st.id):st.id)
         ));
       } else if (sn > 0 && isExcluded) {
         cells.push(ce("g",{key:"x"+r+"_"+c},
@@ -607,13 +608,13 @@ function App() {
           cells.push(ce("g",{key:"ov"+r+"_"+c,style:{cursor:"pointer"},onClick:function(k){return function(){onOverflowClick(k)}}(ovKey)},
             ce("rect",{x:x,y:y+10,width:w,height:CH,rx:"2",
               fill:isOvSel?"#bbdefb":"#FFEBEE",stroke:isOvSel?"#1565c0":"#c62828",strokeWidth:isOvSel?2:1.2}),
-            ce("text",{x:x+w/2,y:y+25,textAnchor:"middle",fontSize:dispMode==="name"?"6":"9",fontWeight:"bold",fill:isOvSel?"#1565c0":"#c62828"},dispMode==="name"?(ovSt.name||ovSt.id):ovSt.id)
+            ce("text",{x:x+w/2,y:y+25,textAnchor:"middle",fontSize:"9",fontWeight:"bold",fill:isOvSel?"#1565c0":"#c62828"},dispMode==="name"?(ovSt.name||ovSt.id):ovSt.id)
           ));
         } else if (covSt) {
           cells.push(ce("g",{key:"cov"+r+"_"+c},
             ce("rect",{x:x,y:y+10,width:w,height:CH,rx:"2",
               fill:"#FFFDE7",stroke:"#c5a000",strokeWidth:1.2}),
-            ce("text",{x:x+w/2,y:y+25,textAnchor:"middle",fontSize:dispMode==="name"?"6":"9",fontWeight:"bold",fill:"#1a237e"},dispMode==="name"?(covSt.name||covSt.id):covSt.id)
+            ce("text",{x:x+w/2,y:y+25,textAnchor:"middle",fontSize:"9",fontWeight:"bold",fill:"#1a237e"},dispMode==="name"?(covSt.name||covSt.id):covSt.id)
           ));
         } else if (gapClickable) {
           cells.push(ce("rect",{key:"g"+r+"_"+c,
@@ -893,7 +894,7 @@ function App() {
           "詰め込んだ学生をクリックして別のギャップ椅子に移動することもできます。「✓ 確定」で赤枠が黄枠（通常）に変わります。"),
 
         ce("div",{style:{fontSize:14,fontWeight:700,color:"#1a237e",marginBottom:6}},"6. 画像を生成・保存する"),
-        ce("div",{style:{fontSize:12,color:"#444",marginBottom:16,lineHeight:1.6}},"「画像生成」ボタンで座席表のPNG画像を作成します。「ダウンロード」ボタンまたは画像を右クリック/長押しで保存できます。201・202教室では「分割」で画像を2分割（左右）または3分割（セクション別）で出力できます。分割時は ZIP ファイルでまとめてダウンロードされます（個別保存も可能）。"),
+        ce("div",{style:{fontSize:12,color:"#444",marginBottom:16,lineHeight:1.6}},"「画像生成」ボタンで座席表のPNG画像を作成します。「ダウンロード」ボタンまたは画像を右クリック/長押しで保存できます。201・202教室では「分割」で画像を2分割（左右）または3分割（セクション別）で出力できます。"),
 
         ce("div",{style:{background:"#f5f5f5",borderRadius:8,padding:12,marginBottom:12}},
           ce("div",{style:{fontSize:13,fontWeight:700,color:"#333",marginBottom:6}},"座席配置の考え方"),
