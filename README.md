@@ -27,6 +27,7 @@ GitHub Pages: `https://ke-yamamoto-hokuriku.github.io/seat-assignment/`
 
 ### 汎用版 Ver.履歴
 - **汎用版 Ver.1.0** (2026.12.12) — 初版。教室を利用者が登録できる単独ファイル版（seating_general.html）
+- **オフライン版追加** (2026.12.12) — seating_general_offline.html を追加。React・ReactDOM・SheetJS をファイル内に埋め込み、外部との通信なしで動作。汎用版のフッターにダウンロード用リンクを追加
 - **リンク追加** (2026.12.12) — index.html と seating_general.html のフッターに相互リンクを追加（バージョン番号は据え置き）
 
 ## 汎用版（seating_general.html）
@@ -37,6 +38,7 @@ URL: `https://ke-yamamoto-hokuriku.github.io/seat-assignment/seating_general.htm
 - **着座ルール**: 教室ごとに「1席空け／詰めて着席」「通路側寄せ／左寄せ」を選択。通路側寄せは index.html の rect 教室と同じ規則
 - **名簿**: Excel・CSV。見出し行と学籍番号・氏名の列を自動判別し、画面で変更可。科目名・担当教員は手入力
 - **描画・配置**: index.html Ver.2.8 と同じ定数・計算式（入れ替え、詰め直し、確定、無理に詰め込む、PNG出力）
+- **オフライン版**: seating_general_offline.html は、汎用版にライブラリを埋め込んだ配布用ファイル。汎用版を修正したときは作り直しが必要
 - **未対応**: 扇型教室、棟別表示、パーティション、sameAs、中央4席除外、分割出力
 
 ## 対応教室
@@ -188,6 +190,7 @@ seat-assignment/
 ├── rooms_physical.js   ← 教室物理データ＋generateRoom()　　★GitHub Pages
 ├── admin.html          ← 管理者画面（ローカル専用・サーバ不要）
 ├── seating_general.html ← 汎用版（単独ファイルで動作）　　　　　　★GitHub Pages
+├── seating_general_offline.html ← 汎用版のオフライン版（配布用・約1.1MB）★GitHub Pages
 └── README.md           ← このファイル
 ```
 
