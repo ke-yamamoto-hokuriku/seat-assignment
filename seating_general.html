@@ -1,0 +1,1068 @@
+<!DOCTYPE html>
+<!-- 座席指定システム（汎用版）  Ver.1.0  2026.12.12 -->
+<!-- 北陸大学座席指定システム Ver.2.8 の描画・配置ロジックをもとに、教室を利用者が登録できるようにした版 -->
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>座席指定システム（汎用版）</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;background:#eef0f6;min-height:100vh;padding:10px}
+.header{background:linear-gradient(135deg,#1a237e,#303f9f);color:#fff;border-radius:10px;padding:10px 16px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+.card{background:#fff;border-radius:10px;padding:12px 14px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.btn-upload{border-radius:8px;padding:10px 20px;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:8px}
+.btn-room{border-radius:6px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+.btn-room.active{background:#1a237e;color:#fff;border:2px solid #1a237e}
+.btn-room.inactive{background:#f0f0f5;color:#333;border:2px solid #ddd}
+.ctrl-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.ctrl-label{font-size:10px;font-weight:600;color:#444;display:block;margin-bottom:2px}
+.ctrl-select{font-size:12px;padding:4px 6px;border:1px solid #ccc;border-radius:6px;height:30px;background:#fff;max-width:100%}
+.ctrl-num{font-size:12px;padding:3px;border:1px solid #ccc;border-radius:6px;width:44px;height:30px;text-align:center}
+.ctrl-text{font-size:12px;padding:4px 8px;border:1px solid #ccc;border-radius:6px;height:30px}
+.btn-export{background:#1a237e;color:#fff;border:none;border-radius:6px;padding:6px 16px;font-size:13px;font-weight:600;cursor:pointer;height:32px;display:flex;align-items:center;gap:6px}
+.btn-sub{background:#f0f0f5;color:#333;border:1px solid #ccc;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;height:30px}
+.stats{margin-top:6px;font-size:11px;color:#666;display:flex;gap:14px;flex-wrap:wrap}
+.stats b{color:#333}
+.warn{color:#c62828;font-weight:600}
+.swap-badge{display:inline-block;background:#e8eaf6;color:#283593;border-radius:4px;padding:1px 6px;font-size:10px;margin:1px 2px;cursor:pointer}
+.swap-badge:hover{background:#c5cae9}
+.swap-hint{background:#fff3e0;border:1px solid #ffcc80;border-radius:6px;padding:6px 12px;font-size:12px;color:#e65100;margin-top:6px;display:flex;align-items:center;gap:8px}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tab{flex:1;border-radius:8px;padding:9px 8px;font-size:13px;font-weight:700;cursor:pointer;border:2px solid #c5cae9;background:#fff;color:#283593}
+.tab.on{background:#1a237e;color:#fff;border-color:#1a237e}
+.sec-title{font-size:13px;font-weight:700;color:#1a237e;margin-bottom:8px}
+.note{font-size:11px;color:#777;line-height:1.6}
+.grid-edit{border-collapse:collapse;font-size:12px}
+.grid-edit th{font-size:10px;color:#555;padding:2px 4px;font-weight:600}
+.grid-edit td{padding:1px 3px}
+.grid-edit input{width:64px;height:26px;font-size:12px;text-align:center;border:1px solid #ccc;border-radius:4px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div style="text-align:center;padding:12px;font-size:11px;color:#999;margin-top:4px">作者：山本啓一（北陸大学）｜汎用版 Ver.1.0　2026.12.12<br>名簿と教室データはこのブラウザ内だけで処理され、外部には送信されません。</div>
+<script>
+// =====================================================================
+// 1. 教室データ（利用者が登録する物理データ）
+//    def = { id, name, podium, rows, blockNames:[..], tables:[行][ブロック]=[机ごとの椅子数],
+//            seating:"gap"|"full", lean:"aisle"|"left" }
+// =====================================================================
+var STORE_KEY = "seating_general_rooms_v1";
+
+function newId() { return "r" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
+
+function defaultBlockNames(n) {
+  if (n === 1) return ["中央"];
+  if (n === 2) return ["左", "右"];
+  if (n === 3) return ["左", "中央", "右"];
+  var a = []; for (var i = 1; i <= n; i++) a.push(String(i)); return a;
+}
+
+// "3,3" → [3,3]、空欄や 0 → [0]（机なし）
+function parseTables(str) {
+  var s = String(str == null ? "" : str)
+    .replace(/[０-９]/g, function(d) { return String.fromCharCode(d.charCodeAt(0) - 0xFEE0); })
+    .replace(/[，、・\s]+/g, ",");
+  var out = [];
+  s.split(",").forEach(function(p) { var n = parseInt(p, 10); if (n > 0) out.push(Math.min(n, 30)); });
+  return out.length ? out : [0];
+}
+
+function sampleRoom() {
+  var tables = [];
+  for (var r = 0; r < 8; r++) tables.push([[3], [3, 3], [3]]);
+  return { id: "sample", name: "サンプル教室", podium: "教 卓", rows: 8,
+           blockNames: ["左", "中央", "右"], tables: tables, seating: "gap", lean: "aisle" };
+}
+
+// 読み込んだデータを安全な形に整える
+function normalizeDef(d) {
+  if (!d || !Array.isArray(d.tables) || !d.tables.length) return null;
+  var nBlocks = 0;
+  d.tables.forEach(function(row) { if (Array.isArray(row) && row.length > nBlocks) nBlocks = row.length; });
+  if (nBlocks < 1) return null;
+  var tables = d.tables.map(function(row) {
+    var out = [];
+    for (var b = 0; b < nBlocks; b++) {
+      var cell = Array.isArray(row) ? row[b] : null;
+      out.push(parseTables(Array.isArray(cell) ? cell.join(",") : cell));
+    }
+    return out;
+  });
+  var names = Array.isArray(d.blockNames) ? d.blockNames.slice(0, nBlocks).map(String) : [];
+  var defs = defaultBlockNames(nBlocks);
+  while (names.length < nBlocks) names.push(defs[names.length]);
+  return { id: d.id ? String(d.id) : newId(), name: String(d.name || "教室"), podium: String(d.podium || "教 卓"),
+           rows: tables.length, blockNames: names, tables: tables,
+           seating: d.seating === "full" ? "full" : "gap", lean: d.lean === "left" ? "left" : "aisle" };
+}
+
+function loadRooms() {
+  try {
+    var raw = window.localStorage.getItem(STORE_KEY);
+    if (raw) {
+      var arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr.map(normalizeDef).filter(Boolean);
+    }
+  } catch (e) {}
+  return [sampleRoom()];
+}
+function saveRooms(rooms) {
+  try { window.localStorage.setItem(STORE_KEY, JSON.stringify(rooms)); return true; } catch (e) { return false; }
+}
+
+// =====================================================================
+// 2. 着座ルールとグリッド生成
+//    北陸大学版 rooms_physical.js の generateRoom()（長方形教室の規則）を、
+//    教室データを引数で受け取る形にしたもの。
+//    grid値: 1以上=座席番号, 0=ギャップ椅子, null=椅子なし
+// =====================================================================
+function isSeatPosG(i, tableSize, def, leanRight, bothEdges) {
+  if (def.seating === "full") return true;          // 詰めて着席：すべての椅子を座席にする
+  if (tableSize <= 1) return true;                  // 独立机は1机=1席
+  if (def.lean === "left") return (i % 2 === 0);    // 左寄せ：各机の左端から1席おき
+  // 通路側寄せ（北陸大学版の長方形教室と同じ規則）
+  if (tableSize === 4) return (i === 0 || i === 3);
+  if (bothEdges && tableSize % 2 === 0) {
+    return (i % 2 === 0 && i !== tableSize - 2) || i === tableSize - 1;
+  }
+  if (leanRight) return ((tableSize - 1 - i) % 2 === 0);
+  return (i % 2 === 0);
+}
+
+function generateRoomG(def, maxPB) {
+  var nBlocks = def.blockNames.length, T = def.tables, b, r, t, c;
+  var maxBlockW = [];
+  for (b = 0; b < nBlocks; b++) {
+    var maxW = 1;
+    for (r = 0; r < def.rows; r++) {
+      var w = 0;
+      for (t = 0; t < T[r][b].length; t++) w += T[r][b][t];
+      if (w > maxW) maxW = w;
+    }
+    maxBlockW.push(maxW);
+  }
+  var totalCols = 0, blockStart = [];
+  for (b = 0; b < nBlocks; b++) { blockStart.push(totalCols); totalCols += maxBlockW[b]; }
+  var grid = [];
+  for (r = 0; r < def.rows; r++) {
+    var row = [];
+    for (c = 0; c < totalCols; c++) row.push(null);
+    for (b = 0; b < nBlocks; b++) {
+      var tables = T[r][b], chairCount = 0;
+      for (t = 0; t < tables.length; t++) chairCount += tables[t];
+      var offset = 0;
+      // 左半分のブロックで椅子数が少ない行は中央寄せ（右寄せ）
+      if (chairCount < maxBlockW[b] && b < nBlocks / 2) offset = maxBlockW[b] - chairCount;
+      var pos = 0;
+      for (t = 0; t < tables.length; t++) {
+        for (var i = 0; i < tables[t]; i++) {
+          var ci = blockStart[b] + offset + pos;
+          var leanRight = (b < nBlocks / 2);
+          var bothEdges = (b > 0 && b < nBlocks - 1);
+          row[ci] = isSeatPosG(i, tables[t], def, leanRight, bothEdges) ? -1 : 0;
+          pos++;
+        }
+      }
+    }
+    grid.push(row);
+  }
+  // ブロック内最大席数（0=制限なし）。超えた分は壁側から外してギャップにする
+  if (maxPB > 0) {
+    for (r = 0; r < def.rows; r++) {
+      for (b = 0; b < nBlocks; b++) {
+        var seats = [];
+        for (c = blockStart[b]; c < blockStart[b] + maxBlockW[b]; c++) if (grid[r][c] === -1) seats.push(c);
+        if (seats.length > maxPB) {
+          var keepRight = (def.lean !== "left" && b < nBlocks / 2);
+          var excess = seats.length - maxPB;
+          for (var k = 0; k < excess; k++) grid[r][seats[keepRight ? k : seats.length - 1 - k]] = 0;
+        }
+      }
+    }
+  }
+  var seatNum = 1;
+  for (c = 0; c < totalCols; c++)
+    for (r = 0; r < def.rows; r++)
+      if (grid[r][c] === -1) grid[r][c] = seatNum++;
+  var sections = [];
+  for (b = 0; b < nBlocks; b++)
+    sections.push({ name: def.blockNames[b], s: blockStart[b], e: blockStart[b] + maxBlockW[b] - 1 });
+  return { name: def.name, capacity: seatNum - 1, rows: def.rows, cols: totalCols,
+           podium: def.podium || "教 卓", sections: sections, grid: grid };
+}
+
+// =====================================================================
+// 3. 描画・配置（北陸大学版 index.html Ver.2.8 と同じ定数・計算式）
+// =====================================================================
+var R = React, ce = R.createElement;
+var useState = R.useState, useRef = R.useRef, useMemo = R.useMemo, useEffect = R.useEffect;
+
+var SW = 60, GW = 12, CH = 22, AG = 20, PAD = 24, HDR = 44;
+function rowY(r) { return HDR + 6 + r * (CH * 2 + 4); }
+
+function calcLayout(room) {
+  var colIsSeat = [], c, r;
+  for (c = 0; c < room.cols; c++) {
+    var seat = false;
+    for (r = 0; r < room.rows; r++) if (room.grid[r][c] > 0) { seat = true; break; }
+    colIsSeat.push(seat);
+  }
+  var aisleAfter = new Set();
+  if (room.innerAisles) room.innerAisles.forEach(function(a) { aisleAfter.add(a); });
+  for (var i = 0; i < room.sections.length - 1; i++) aisleAfter.add(room.sections[i].e);
+  var colXArr = [], colWArr = [], x = PAD;
+  for (c = 0; c < room.cols; c++) {
+    colXArr.push(x);
+    var w = colIsSeat[c] ? SW : GW;
+    colWArr.push(w);
+    x += w;
+    if (aisleAfter.has(c)) x += AG;
+  }
+  return { colIsSeat: colIsSeat, aisleAfter: aisleAfter, colXArr: colXArr, colWArr: colWArr,
+           tw: x + PAD, th: rowY(room.rows - 1) + CH * 2 + PAD };
+}
+
+function lastDigit(id) {
+  var m = id.match(/(\d)\D*$/);
+  if (m) return parseInt(m[1]);
+  var m2 = id.match(/(\d)/g);
+  return m2 ? parseInt(m2[m2.length - 1]) : 0;
+}
+
+function doAssign(room, students, cfg) {
+  var seats = [], r, c;
+  for (r = 0; r < room.rows; r++)
+    for (c = 0; c < room.cols; c++)
+      if (room.grid[r][c] > 0) seats.push({ r: r, c: c, n: room.grid[r][c] });
+  var f = seats.filter(function(s) {
+    return s.r >= cfg.skipFront && s.r <= room.rows - 1 - cfg.skipBack &&
+           s.c >= cfg.skipLeft && s.c <= room.cols - 1 - cfg.skipRight;
+  });
+  if (cfg.colGap > 0 || cfg.rowGap > 0) {
+    var rs = Array.from(new Set(f.map(function(s){return s.r}))).sort(function(a,b){return a-b});
+    var cs = Array.from(new Set(f.map(function(s){return s.c}))).sort(function(a,b){return a-b});
+    var kr = new Set(rs.filter(function(_,i){return i%(cfg.rowGap+1)===0}));
+    var kc = new Set(cs.filter(function(_,i){return i%(cfg.colGap+1)===0}));
+    f = f.filter(function(s){return kr.has(s.r) && kc.has(s.c)});
+  }
+  if (cfg.direction === "horizontal")
+    f.sort(function(a,b){return a.r !== b.r ? a.r - b.r : cfg.leftRight === "left" ? a.c - b.c : b.c - a.c});
+  else
+    f.sort(function(a,b){ var d = cfg.leftRight==="left" ? a.c-b.c : b.c-a.c; return d!==0?d:a.r-b.r; });
+  var ord;
+  if (cfg.order === "oddEven")
+    ord = students.filter(function(s){return lastDigit(s.id)%2===1}).concat(students.filter(function(s){return lastDigit(s.id)%2===0}));
+  else if (cfg.order === "evenOdd")
+    ord = students.filter(function(s){return lastDigit(s.id)%2===0}).concat(students.filter(function(s){return lastDigit(s.id)%2===1}));
+  else if (cfg.order === "reverse")
+    ord = students.slice().reverse();
+  else ord = students.slice();
+  var m = {}, len = Math.min(ord.length, f.length);
+  for (var i = 0; i < len; i++) m[f[i].n] = ord[i];
+  return { m: m, used: f.length, placed: len, slots: f };
+}
+
+// =====================================================================
+// 4. 名簿の読み込み（Excel・CSV、列は自動検出したうえで画面で変更可）
+// =====================================================================
+var ID_HEADS = ["学籍番号","学生番号","学生証番号","学籍No","学籍NO","学籍Ｎｏ","受験番号","番号","ID","id"];
+var NAME_HEADS = ["学生氏名","氏名","名前","学生名","氏名（漢字）","漢字氏名","Name","name"];
+
+function readRows(buf) {
+  var u8 = new Uint8Array(buf), wb;
+  var isZip = u8[0] === 0x50 && u8[1] === 0x4B, isOle = u8[0] === 0xD0 && u8[1] === 0xCF;
+  if (isZip || isOle) {
+    wb = XLSX.read(u8, { type: "array" });
+  } else {
+    var txt = null;
+    try { txt = new TextDecoder("utf-8", { fatal: true }).decode(u8); }
+    catch (e) { try { txt = new TextDecoder("shift_jis").decode(u8); } catch (e2) { txt = null; } }
+    if (txt !== null) { if (txt.charCodeAt(0) === 0xFEFF) txt = txt.slice(1); wb = XLSX.read(txt, { type: "string", raw: true }); }
+    else wb = XLSX.read(u8, { type: "array" });
+  }
+  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "" });
+}
+
+function detectCols(rows) {
+  var hi = -1, ic = -1, nc = -1, i, j;
+  for (i = 0; i < Math.min(rows.length, 15) && hi < 0; i++) {
+    var row = rows[i] || [];
+    for (j = 0; j < row.length; j++) {
+      if (ID_HEADS.indexOf(String(row[j]).trim()) >= 0) { hi = i; ic = j; break; }
+    }
+  }
+  if (hi >= 0) {
+    var hr = rows[hi];
+    for (j = 0; j < hr.length; j++) if (j !== ic && NAME_HEADS.indexOf(String(hr[j]).trim()) >= 0) { nc = j; break; }
+    return { hi: hi, ic: ic, nc: nc, auto: true };
+  }
+  var width = 0;
+  for (i = 0; i < Math.min(rows.length, 30); i++) if (rows[i] && rows[i].length > width) width = rows[i].length;
+  return { hi: -1, ic: 0, nc: width > 1 ? 1 : -1, auto: false };
+}
+
+function buildStudents(f) {
+  var st = [];
+  for (var k = f.hi + 1; k < f.rows.length; k++) {
+    var row = f.rows[k]; if (!row) continue;
+    var id = String(row[f.ic] == null ? "" : row[f.ic]).trim();
+    if (!id) continue;
+    var nm = f.nc >= 0 && row[f.nc] != null ? String(row[f.nc]).trim() : "";
+    st.push({ id: id, name: nm });
+  }
+  return st;
+}
+
+function colLetter(c) { var s = ""; c++; while (c > 0) { var m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s; }
+
+// =====================================================================
+// 5. 座席表の作成画面
+// =====================================================================
+function SeatScreen(props) {
+  var rooms = props.rooms, roomId = props.roomId, def = props.def;
+  var _files = useState([]), files = _files[0], setFiles = _files[1];
+  var _inf = useState({ sub: "", tea: "" }), info = _inf[0], setInfo = _inf[1];
+  var _cfg = useState({
+    direction:"horizontal",leftRight:"left",order:"sequential",
+    colGap:0,rowGap:0,skipFront:0,skipBack:0,skipLeft:0,skipRight:0
+  }), cfg = _cfg[0], setCfg = _cfg[1];
+  var _exp = useState([]), exportImgs = _exp[0], setExportImgs = _exp[1];
+  var _disp = useState("id"), dispMode = _disp[0], setDispMode = _disp[1];
+  var _help = useState(false), showHelp = _help[0], setShowHelp = _help[1];
+  var _mpb = useState({}), maxPerBlock = _mpb[0], setMaxPerBlock = _mpb[1];
+  var _swSel = useState(null), swapSel = _swSel[0], setSwapSel = _swSel[1];
+  var _swaps = useState([]), swaps = _swaps[0], setSwaps = _swaps[1];
+  var _committed = useState(null), committed = _committed[0], setCommitted = _committed[1];
+  var _repacked = useState(null), repackedMap = _repacked[0], setRepackedMap = _repacked[1];
+  var _pinIds = useState(new Set()), pinnedStudentIds = _pinIds[0], setPinnedStudentIds = _pinIds[1];
+  var _overflow = useState({}), overflow = _overflow[0], setOverflow = _overflow[1];
+  var _ovSel = useState(null), overflowSel = _ovSel[0], setOverflowSel = _ovSel[1];
+  var _covf = useState({}), committedOverflow = _covf[0], setCommittedOverflow = _covf[1];
+  var _err = useState(""), fileErr = _err[0], setFileErr = _err[1];
+  var svgRef = useRef(null), fileRef = useRef(null), addFileRef = useRef(null);
+
+  function resetAssign() {
+    setExportImgs([]); setSwaps([]); setSwapSel(null); setCommitted(null); setRepackedMap(null);
+    setPinnedStudentIds(new Set()); setOverflow({}); setOverflowSel(null); setCommittedOverflow({});
+  }
+  // 教室の切り替え・教室データの更新時は配置をやり直す
+  useEffect(function() { resetAssign(); }, [def]);
+
+  var students = useMemo(function() {
+    var seen = new Set(), out = [];
+    files.forEach(function(f) {
+      buildStudents(f).forEach(function(s) { if (!seen.has(s.id)) { seen.add(s.id); out.push(s); } });
+    });
+    return out;
+  }, [files]);
+
+  function onOverflowClick(key) {
+    if (overflowSel === null) {
+      if (overflow[key]) setOverflowSel(key);
+    } else if (overflowSel === key) {
+      setOverflowSel(null);
+    } else {
+      setOverflow(function(prev){
+        var nw = {}; for(var k in prev) nw[k]=prev[k];
+        var tmp = nw[overflowSel];
+        nw[overflowSel] = nw[key];
+        if (tmp) nw[key] = tmp;
+        if (!nw[overflowSel]) delete nw[overflowSel];
+        return nw;
+      });
+      setOverflowSel(null);
+    }
+  }
+
+  var curMax = maxPerBlock[roomId] || 0;
+  var room = useMemo(function(){ return generateRoomG(def, curMax); }, [def, curMax]);
+  var layout = useMemo(function(){ return calcLayout(room); }, [room]);
+
+  // Adjust layout when overflow is active: widen gap columns to full seat width
+  var hasOverflow = Object.keys(overflow).length > 0 || Object.keys(committedOverflow).length > 0;
+  var adjusted = useMemo(function(){
+    if (!hasOverflow) return layout;
+    var ovCols = new Set();
+    for (var key in overflow) { var parts = key.split(","); ovCols.add(parseInt(parts[1])); }
+    for (var key2 in committedOverflow) { var parts2 = key2.split(","); ovCols.add(parseInt(parts2[1])); }
+    var newColW = [], newColX = [], x = PAD;
+    for (var c = 0; c < room.cols; c++) {
+      newColX.push(x);
+      var w = (layout.colIsSeat[c] || ovCols.has(c)) ? SW : GW;
+      newColW.push(w);
+      x += w;
+      if (layout.aisleAfter.has(c)) x += AG;
+    }
+    return { colIsSeat: layout.colIsSeat, aisleAfter: layout.aisleAfter,
+             colXArr: newColX, colWArr: newColW, tw: x + PAD, th: layout.th };
+  }, [layout, hasOverflow, overflow, committedOverflow]);
+
+  var colXArr=adjusted.colXArr, colWArr=adjusted.colWArr, aisleAfter=adjusted.aisleAfter, tw=adjusted.tw, th=adjusted.th;
+  var res = useMemo(function(){
+    if (!students.length) return {m:{},used:0,placed:0};
+    return doAssign(room, students, cfg);
+  }, [students, cfg, room]);
+
+  // Apply manual swaps/moves
+  var confirmedMap = committed || res.m;
+  var baseMap = repackedMap || confirmedMap;
+  var eff = useMemo(function(){
+    var m = {}; for (var k in baseMap) m[k] = baseMap[k];
+    for (var i = 0; i < swaps.length; i++) {
+      var a = swaps[i][0], b = swaps[i][1];
+      var tmp = m[a]; m[a] = m[b]; m[b] = tmp;
+    }
+    return m;
+  }, [baseMap, swaps]);
+
+  // Purple highlight: any seat where eff differs from confirmedMap (uncommitted changes)
+  var swappedSeats = useMemo(function(){
+    var s = new Set();
+    var allKeys = new Set(Object.keys(eff).concat(Object.keys(confirmedMap)));
+    allKeys.forEach(function(k){
+      var e = eff[k], c = confirmedMap[k];
+      if (e && !c) s.add(k);
+      else if (!e && c) s.add(k);
+      else if (e && c && e.id !== c.id) s.add(k);
+    });
+    return s;
+  }, [eff, confirmedMap]);
+
+  function onSeatClick(sn) {
+    if (!students.length) return;
+    if (swapSel === null) {
+      if (eff[sn]) setSwapSel(sn);
+    } else if (swapSel === sn) {
+      setSwapSel(null);
+    } else {
+      var fromSt = eff[swapSel], toSt = eff[sn];
+      setPinnedStudentIds(function(prev){
+        var s = new Set(prev);
+        if (fromSt) s.add(fromSt.id);
+        if (toSt) s.add(toSt.id);
+        return s;
+      });
+      setSwaps(function(p){ return p.concat([[swapSel, sn, fromSt?fromSt.id:"", toSt?toSt.id:""]]); });
+      setSwapSel(null);
+    }
+  }
+  function removeSwap(idx) { setSwaps(function(p){ return p.filter(function(_,i){return i!==idx;}); }); }
+  function clearSwaps() { setSwaps([]); setSwapSel(null); setRepackedMap(null); setPinnedStudentIds(new Set()); setOverflow({}); setOverflowSel(null);setCommittedOverflow({}); }
+  function commitSwaps() {
+    var m = {}; for (var k in eff) if(eff[k]) m[k] = eff[k];
+    var cov = {}; for(var k2 in committedOverflow) cov[k2]=committedOverflow[k2]; for(var k3 in overflow) cov[k3]=overflow[k3];
+    setCommittedOverflow(cov);
+    setCommitted(m); setSwaps([]); setSwapSel(null); setRepackedMap(null); setPinnedStudentIds(new Set()); setOverflow({}); setOverflowSel(null);
+  }
+  function repack() {
+    var slots = res.slots; if(!slots||!slots.length) return;
+    var pinned = {};
+    for (var r = 0; r < room.rows; r++) {
+      for (var c = 0; c < room.cols; c++) {
+        var sn = room.grid[r][c];
+        if (sn > 0 && eff[sn] && pinnedStudentIds.has(eff[sn].id)) pinned[sn] = eff[sn];
+      }
+    }
+    var unpinned = [];
+    for (var i = 0; i < slots.length; i++) {
+      var st = eff[slots[i].n];
+      if (st && !pinnedStudentIds.has(st.id)) unpinned.push(st);
+    }
+    var m = {};
+    for (var sn2 in pinned) m[sn2] = pinned[sn2];
+    var ui = 0;
+    for (var j = 0; j < slots.length; j++) {
+      var sn3 = slots[j].n;
+      if (!pinned[sn3]) { if (ui < unpinned.length) { m[sn3] = unpinned[ui++]; } }
+    }
+    setRepackedMap(m); setSwaps([]); setSwapSel(null);
+  }
+  function squeezeIn() {
+    var placedIds = new Set();
+    for (var k in eff) if (eff[k]) placedIds.add(eff[k].id);
+    for (var k2 in committedOverflow) if (committedOverflow[k2]) placedIds.add(committedOverflow[k2].id);
+    var unplaced = students.filter(function(s){ return !placedIds.has(s.id); });
+    if (!unplaced.length) return;
+    var allGaps = [];
+    for (var r = 0; r < room.rows; r++)
+      for (var c = 0; c < room.cols; c++)
+        if (room.grid[r][c] === 0) allGaps.push({r:r, c:c});
+    var filtered = allGaps.filter(function(g){
+      return g.r >= cfg.skipFront && g.r <= room.rows - 1 - cfg.skipBack &&
+             g.c >= cfg.skipLeft && g.c <= room.cols - 1 - cfg.skipRight;
+    });
+    if (cfg.colGap > 0 || cfg.rowGap > 0) {
+      var rs = Array.from(new Set(filtered.map(function(g){return g.r}))).sort(function(a,b){return a-b});
+      var cs = Array.from(new Set(filtered.map(function(g){return g.c}))).sort(function(a,b){return a-b});
+      var kr = new Set(rs.filter(function(_,i){return i%(cfg.rowGap+1)===0}));
+      var kc = new Set(cs.filter(function(_,i){return i%(cfg.colGap+1)===0}));
+      filtered = filtered.filter(function(g){return kr.has(g.r) && kc.has(g.c)});
+    }
+    var ov = {};
+    var len = Math.min(unplaced.length, filtered.length);
+    for (var i = 0; i < len; i++) ov[filtered[i].r+","+filtered[i].c] = unplaced[i];
+    setOverflow(ov);
+  }
+
+  function loadFile(e, append) {
+    var file = e.target.files&&e.target.files[0]; if(!file) return;
+    var rd = new FileReader();
+    rd.onload = function(ev) {
+      try {
+        var rows = readRows(ev.target.result);
+        if (!rows.length) { setFileErr("「" + file.name + "」にデータが見つかりませんでした。"); return; }
+        var d = detectCols(rows);
+        var entry = { name: file.name, rows: rows, hi: d.hi, ic: d.ic, nc: d.nc, auto: d.auto };
+        setFileErr("");
+        setFiles(function(prev){ return append ? prev.concat([entry]) : [entry]; });
+        resetAssign();
+      } catch (err) { setFileErr("「" + file.name + "」を読み込めませんでした。Excel（.xlsx/.xls）またはCSVを指定してください。"); }
+    };
+    rd.readAsArrayBuffer(file);
+    e.target.value = "";
+  }
+  function setFileCol(idx, key, val) {
+    setFiles(function(prev){ return prev.map(function(f,i){ if(i!==idx) return f; var o={}; for(var k in f) o[k]=f[k]; o[key]=val; return o; }); });
+    resetAssign();
+  }
+  function removeFile(idx) { setFiles(function(prev){ return prev.filter(function(_,i){return i!==idx;}); }); resetAssign(); }
+  function up(k,v) { setCfg(function(p){ var o={}; for(var x in p) o[x]=p[x]; o[k]=v; return o; }); resetAssign(); }
+  function save() {
+    var el=svgRef.current; if(!el) return;
+    var xml=new XMLSerializer().serializeToString(el);
+    var svg64=btoa(unescape(encodeURIComponent(xml)));
+    var img=new Image();
+    img.onload=function(){
+      var cv=document.createElement("canvas"); cv.width=tw*2; cv.height=th*2;
+      var ctx=cv.getContext("2d"); ctx.fillStyle="#fff"; ctx.fillRect(0,0,cv.width,cv.height);
+      ctx.scale(2,2); ctx.drawImage(img,0,0,tw,th);
+      setExportImgs([{src:cv.toDataURL("image/png"),label:""}]);
+    };
+    img.src="data:image/svg+xml;base64,"+svg64;
+  }
+  function download() {
+    if(!exportImgs.length)return;
+    var a=document.createElement("a");
+    a.href=exportImgs[0].src;
+    a.download="座席表_"+room.name+(dispMode==="name"?"_氏名":"")+".png";
+    a.click();
+  }
+
+  // ===== SVG cells =====
+  var cells = [], r, c;
+  for (r = 0; r < room.rows; r++) {
+    for (c = 0; c < room.cols; c++) {
+      var sn = room.grid[r][c];
+      if (sn === null) continue;
+      var x = colXArr[c], w = colWArr[c], y = rowY(r);
+      if (sn > 0) {
+        var st = eff[sn];
+        var isSel = swapSel === sn;
+        var isSwapped = swappedSeats.has(String(sn)) && (st || !res.m[sn]);
+        var clickable = students.length > 0 && (st || swapSel !== null);
+        cells.push(ce("g",{key:"s"+sn,style:{cursor:clickable?"pointer":"default"},onClick:clickable?function(n){return function(){onSeatClick(n)}}(sn):undefined},
+          ce("text",{x:x+w/2,y:y+8,textAnchor:"middle",fontSize:"6",fill:"#999"},sn),
+          ce("rect",{x:x,y:y+10,width:w,height:CH,rx:"2",
+            fill:isSel?"#bbdefb":isSwapped?"#e8eaf6":st?"#FFFDE7":"#fff",
+            stroke:isSel?"#1565c0":isSwapped?"#5c6bc0":st?"#c5a000":"#ccc",
+            strokeWidth:isSel?2:isSwapped?1.5:st?1.2:0.5}),
+          st&&ce("text",{x:x+w/2,y:y+25,textAnchor:"middle",fontSize:"9",fontWeight:"bold",fill:isSel?"#1565c0":isSwapped?"#283593":"#1a237e"},dispMode==="name"?(st.name||st.id):st.id)
+        ));
+      } else {
+        var ovKey = r+","+c;
+        var ovSt = overflow[ovKey];
+        var covSt = committedOverflow[ovKey];
+        var isOvSel = overflowSel === ovKey;
+        var gapClickable = hasOverflow && (ovSt || overflowSel !== null);
+        if (ovSt) {
+          cells.push(ce("g",{key:"ov"+r+"_"+c,style:{cursor:"pointer"},onClick:function(k){return function(){onOverflowClick(k)}}(ovKey)},
+            ce("rect",{x:x,y:y+10,width:w,height:CH,rx:"2",
+              fill:isOvSel?"#bbdefb":"#FFEBEE",stroke:isOvSel?"#1565c0":"#c62828",strokeWidth:isOvSel?2:1.2}),
+            ce("text",{x:x+w/2,y:y+25,textAnchor:"middle",fontSize:"9",fontWeight:"bold",fill:isOvSel?"#1565c0":"#c62828"},dispMode==="name"?(ovSt.name||ovSt.id):ovSt.id)
+          ));
+        } else if (covSt) {
+          cells.push(ce("g",{key:"cov"+r+"_"+c},
+            ce("rect",{x:x,y:y+10,width:w,height:CH,rx:"2",fill:"#FFFDE7",stroke:"#c5a000",strokeWidth:1.2}),
+            ce("text",{x:x+w/2,y:y+25,textAnchor:"middle",fontSize:"9",fontWeight:"bold",fill:"#1a237e"},dispMode==="name"?(covSt.name||covSt.id):covSt.id)
+          ));
+        } else if (gapClickable) {
+          cells.push(ce("rect",{key:"g"+r+"_"+c,
+            x:x+(w-GW)/2+1,y:y+13,width:GW-2,height:CH-6,rx:"1",
+            fill:"#e0e3ea",stroke:"#ccd0d8",strokeWidth:0.3,
+            style:{cursor:"pointer"},onClick:function(k){return function(){onOverflowClick(k)}}(ovKey)}));
+        } else {
+          cells.push(ce("rect",{key:"g"+r+"_"+c,
+            x:x+(w-GW)/2+1,y:y+13,width:GW-2,height:CH-6,rx:"1",
+            fill:"#e0e3ea",stroke:"#ccd0d8",strokeWidth:0.3}));
+        }
+      }
+    }
+  }
+  // Row labels (left/right margins)
+  var rowLabels = [];
+  for (r = 0; r < room.rows; r++) {
+    var y2 = rowY(r);
+    rowLabels.push(ce("text",{key:"rl"+r,x:10,y:y2+25,textAnchor:"middle",fontSize:"9",fontWeight:"bold",fill:"#1a237e"},r+1));
+    rowLabels.push(ce("text",{key:"rr"+r,x:tw-10,y:y2+25,textAnchor:"middle",fontSize:"9",fontWeight:"bold",fill:"#1a237e"},r+1));
+  }
+  // Aisle row numbers
+  var aisleLabels = [], aisleArr = Array.from(aisleAfter).sort(function(a,b){return a-b});
+  for (r = 0; r < room.rows; r++) {
+    var ya = rowY(r);
+    for (var ai = 0; ai < aisleArr.length; ai++) {
+      var a = aisleArr[ai];
+      var ax = colXArr[a] + colWArr[a] + AG/2;
+      aisleLabels.push(ce("text",{key:"a"+ai+"_"+r,x:ax,y:ya+25,textAnchor:"middle",fontSize:"7",fill:"#bbb"},r+1));
+    }
+  }
+  // Podium & section labels
+  var secs = room.sections;
+  var midSec = secs[Math.floor(secs.length/2)];
+  var pcx = (colXArr[midSec.s]+colXArr[midSec.e]+colWArr[midSec.e])/2;
+  var secLabels = secs.map(function(sec,si){
+    var sx = (colXArr[sec.s]+colXArr[sec.e]+colWArr[sec.e])/2;
+    var midIdx = Math.floor(secs.length/2);
+    if (si === midIdx && info.sub) {
+      return ce("g",{key:"sec"+si},
+        ce("text",{x:sx,y:HDR-12,textAnchor:"middle",fontSize:"8",fill:"#333",fontWeight:"bold"},info.sub),
+        ce("text",{x:sx,y:HDR-2,textAnchor:"middle",fontSize:"7",fill:"#666"},info.tea||"")
+      );
+    }
+    return ce("text",{key:"sec"+si,x:sx,y:HDR-6,textAnchor:"middle",fontSize:"8",fill:"#666"},sec.name);
+  });
+
+  var cfgF = [["colGap","列間隔"],["rowGap","行間隔"],["skipFront","前skip"],["skipBack","後skip"],["skipLeft","左skip"],["skipRight","右skip"]];
+  var oddC = students.filter(function(s){return lastDigit(s.id)%2===1}).length;
+  var evenC = students.length - oddC;
+
+  function fileRow(f, idx) {
+    var width = 0;
+    for (var i = 0; i < Math.min(f.rows.length, 30); i++) if (f.rows[i] && f.rows[i].length > width) width = f.rows[i].length;
+    var headRow = f.hi >= 0 ? (f.rows[f.hi] || []) : [];
+    var dataRow = f.rows[f.hi + 1] || [];
+    function colOpt(ci) {
+      var h = String(headRow[ci] == null ? "" : headRow[ci]).trim();
+      var d = String(dataRow[ci] == null ? "" : dataRow[ci]).trim();
+      var lab = colLetter(ci) + "列" + (h ? "：" + h : (d ? "（例 " + d.slice(0, 12) + "）" : ""));
+      return ce("option",{key:ci,value:ci},lab);
+    }
+    var colOpts = []; for (var ci = 0; ci < width; ci++) colOpts.push(colOpt(ci));
+    var headOpts = [ce("option",{key:-1,value:-1},"なし（1行目からデータ）")];
+    for (var hi = 0; hi < Math.min(f.rows.length, 15); hi++) headOpts.push(ce("option",{key:hi,value:hi},(hi+1)+"行目"));
+    var list = buildStudents(f);
+    var sample = list.slice(0, 2).map(function(s){ return s.id + (s.name ? " " + s.name : ""); }).join(" ／ ");
+    return ce("div",{key:idx,style:{border:"1px solid #e0e0e0",borderRadius:8,padding:"8px 10px",marginTop:8}},
+      ce("div",{style:{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:6}},
+        ce("span",{style:{fontSize:13,fontWeight:600,color:"#333"}},f.name),
+        ce("span",{style:{fontSize:11,color:"#2e7d32"}},list.length+"名"),
+        !f.auto&&ce("span",{style:{fontSize:11,color:"#e65100"}},"見出しを自動で判別できませんでした。列を指定してください。"),
+        ce("button",{onClick:function(){removeFile(idx)},style:{marginLeft:"auto",background:"#fff",border:"1px solid #ccc",borderRadius:4,padding:"2px 8px",fontSize:11,cursor:"pointer"}},"外す")),
+      ce("div",{className:"ctrl-row"},
+        ce("div",null,ce("span",{className:"ctrl-label"},"見出しの行"),
+          ce("select",{className:"ctrl-select",value:f.hi,onChange:function(e){setFileCol(idx,"hi",parseInt(e.target.value))}},headOpts)),
+        ce("div",null,ce("span",{className:"ctrl-label"},"学籍番号の列"),
+          ce("select",{className:"ctrl-select",value:f.ic,onChange:function(e){setFileCol(idx,"ic",parseInt(e.target.value))}},colOpts)),
+        ce("div",null,ce("span",{className:"ctrl-label"},"氏名の列"),
+          ce("select",{className:"ctrl-select",value:f.nc,onChange:function(e){setFileCol(idx,"nc",parseInt(e.target.value))}},
+            [ce("option",{key:-1,value:-1},"なし")].concat(colOpts)))),
+      sample&&ce("div",{className:"note",style:{marginTop:4}},"読み取り結果の先頭："+sample));
+  }
+
+  return ce("div",null,
+    ce("div",{className:"card"},
+      ce("div",{className:"sec-title"},"1. 名簿"),
+      ce("div",{style:{display:"flex",flexWrap:"wrap",alignItems:"center",gap:12}},
+        ce("input",{ref:fileRef,type:"file",accept:".xlsx,.xls,.csv,.txt",onChange:function(e){loadFile(e,false)},style:{display:"none"}}),
+        ce("input",{ref:addFileRef,type:"file",accept:".xlsx,.xls,.csv,.txt",onChange:function(e){loadFile(e,true)},style:{display:"none"}}),
+        ce("button",{className:"btn-upload",onClick:function(){fileRef.current&&fileRef.current.click()},
+          style:{background:students.length?"#e8f5e9":"#e3f2fd",color:students.length?"#2e7d32":"#1565c0",
+                 border:students.length?"2px solid #a5d6a7":"2px dashed #90caf9"}},
+          ce("span",{style:{fontSize:20}},students.length?"✅":"📂"),
+          files.length?"ファイル変更":"名簿ファイルを選択"),
+        files.length>0&&ce("button",{className:"btn-upload",onClick:function(){addFileRef.current&&addFileRef.current.click()},
+          style:{background:"#fff3e0",color:"#e65100",border:"2px dashed #ffcc80",padding:"8px 14px",fontSize:13}},
+          ce("span",{style:{fontSize:16}},"➕"),"ファイル追加"),
+        students.length>0?
+          ce("div",{style:{fontSize:11,color:"#2e7d32"}},students.length+"名読込済（奇数末尾:"+oddC+"名/偶数末尾:"+evenC+"名）"+
+            (files.length>1?"（"+files.length+"ファイル統合）":"")):
+          ce("div",{style:{fontSize:12,color:"#888"}},"学籍番号と氏名の列があるExcel（.xlsx/.xls）またはCSV")),
+      fileErr&&ce("div",{className:"warn",style:{fontSize:12,marginTop:6}},fileErr),
+      files.map(fileRow),
+      ce("div",{className:"ctrl-row",style:{marginTop:10}},
+        ce("div",null,ce("span",{className:"ctrl-label"},"科目名（座席表に表示）"),
+          ce("input",{className:"ctrl-text",style:{width:200},value:info.sub,onChange:function(e){setInfo({sub:e.target.value,tea:info.tea});setExportImgs([]);}})),
+        ce("div",null,ce("span",{className:"ctrl-label"},"担当教員"),
+          ce("input",{className:"ctrl-text",style:{width:140},value:info.tea,onChange:function(e){setInfo({sub:info.sub,tea:e.target.value});setExportImgs([]);}})))),
+    ce("div",{className:"card"},
+      ce("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"}},
+        ce("div",{className:"sec-title"},"2. 教室"),
+        ce("button",{onClick:function(){setShowHelp(true)},style:{background:"#e8eaf6",border:"none",borderRadius:"50%",width:26,height:26,fontSize:13,color:"#283593",cursor:"pointer",marginBottom:8}},"?")),
+      ce("div",{style:{display:"flex",flexWrap:"wrap",gap:4,alignItems:"center"}},
+        rooms.map(function(rm){
+          var sel = rm.id===roomId;
+          var cap = generateRoomG(rm, maxPerBlock[rm.id]||0).capacity;
+          return ce("button",{key:rm.id,className:"btn-room "+(sel?"active":"inactive"),
+            onClick:function(){props.setRoomId(rm.id);}},
+            rm.name,ce("span",{style:{fontSize:9,opacity:0.7,marginLeft:3}},"("+cap+")"));
+        }),
+        ce("button",{className:"btn-sub",onClick:props.goRooms},"教室の登録・編集"))),
+    ce("div",{className:"card"},
+      ce("div",{className:"sec-title"},"3. 配置"),
+      ce("div",{className:"ctrl-row"},
+        ce("div",null,ce("span",{className:"ctrl-label"},"詰め方"),
+          ce("select",{className:"ctrl-select",value:cfg.direction,onChange:function(e){up("direction",e.target.value)}},
+            ce("option",{value:"horizontal"},"横"),ce("option",{value:"vertical"},"縦"))),
+        ce("div",null,ce("span",{className:"ctrl-label"},"左右"),
+          ce("select",{className:"ctrl-select",value:cfg.leftRight,onChange:function(e){up("leftRight",e.target.value)}},
+            ce("option",{value:"left"},"左から"),ce("option",{value:"right"},"右から"))),
+        ce("div",null,ce("span",{className:"ctrl-label"},"並び方"),
+          ce("select",{className:"ctrl-select",value:cfg.order,onChange:function(e){up("order",e.target.value)}},
+            ce("option",{value:"sequential"},"順番（名簿順）"),ce("option",{value:"reverse"},"逆順（名簿逆順）"),ce("option",{value:"oddEven"},"奇数→偶数"),ce("option",{value:"evenOdd"},"偶数→奇数"))),
+        cfgF.map(function(p){return ce("div",{key:p[0]},ce("span",{className:"ctrl-label"},p[1]),
+          ce("input",{type:"number",className:"ctrl-num",min:0,max:25,value:cfg[p[0]],
+            onChange:function(e){up(p[0],parseInt(e.target.value)||0)}}));}),
+        ce("div",null,ce("span",{className:"ctrl-label"},"ブロック内最大席数（0=制限なし）"),
+          ce("input",{type:"number",className:"ctrl-num",min:0,max:30,value:curMax,
+            onChange:function(e){var v=Math.max(0,parseInt(e.target.value)||0);setMaxPerBlock(function(p){var o={};for(var k in p)o[k]=p[k];o[roomId]=v;return o;});resetAssign();}})),
+        ce("div",null,ce("span",{className:"ctrl-label"},"表示"),
+          ce("select",{className:"ctrl-select",value:dispMode,onChange:function(e){setDispMode(e.target.value);setExportImgs([]);}},
+            ce("option",{value:"id"},"学籍番号"),ce("option",{value:"name"},"学生氏名"))),
+        ce("button",{className:"btn-export",onClick:save},"🖼️ 画像生成"),
+        exportImgs.length>0&&ce("button",{className:"btn-export",onClick:download,style:{background:"#2e7d32"}},"💾 ダウンロード")),
+      students.length>0&&ce("div",{className:"stats"},
+        ce("span",null,"受講者: ",ce("b",null,students.length)),
+        ce("span",null,"使用席: ",ce("b",null,res.used)),
+        ce("span",null,"配置済: ",ce("b",null,res.placed)),
+        (function(){
+          var ovCount = Object.keys(overflow).length + Object.keys(committedOverflow).length;
+          var shortage = students.length - res.used;
+          var stillUnplaced = shortage - ovCount;
+          if (shortage <= 0) return null;
+          var gapCount = 0;
+          for(var rr=0;rr<room.rows;rr++) for(var cc=0;cc<room.cols;cc++) {
+            if(room.grid[rr][cc]!==0) continue;
+            if(rr<cfg.skipFront||rr>room.rows-1-cfg.skipBack) continue;
+            if(cc<cfg.skipLeft||cc>room.cols-1-cfg.skipRight) continue;
+            gapCount++;
+          }
+          var availGaps = gapCount - ovCount;
+          return [
+            ce("span",{key:"w",className:"warn"},"⚠ "+shortage+"名分不足"),
+            ovCount>0&&ce("span",{key:"ov",style:{color:"#c62828",fontWeight:600}},"🔴 "+ovCount+"名をギャップ席に配置"+(stillUnplaced>0?"（さらに"+stillUnplaced+"名不足）":"")),
+            ovCount>0&&ce("button",{key:"ovclr",onClick:function(){setOverflow({});setOverflowSel(null);setCommittedOverflow({})},
+              style:{background:"#ffebee",color:"#c62828",border:"1px solid #ef9a9a",borderRadius:4,padding:"1px 8px",fontSize:10,cursor:"pointer"}},"解除"),
+            !ovCount&&availGaps>0&&ce("button",{key:"sq",onClick:squeezeIn,
+              style:{background:"#fff3e0",color:"#e65100",border:"1px solid #ffcc80",borderRadius:4,padding:"1px 8px",fontSize:10,cursor:"pointer",marginLeft:4}},
+              "⚡ 無理に詰め込む"+(shortage>availGaps?"（"+availGaps+"席分のみ）":"")),
+            !ovCount&&availGaps<=0&&ce("span",{key:"ng",style:{color:"#999",fontSize:10}},"（ギャップ席なし）"),
+            overflowSel&&overflow[overflowSel]&&ce("span",{key:"sel",style:{color:"#1565c0",fontSize:10}},"（"+overflow[overflowSel].id+" 選択中→別のギャップ椅子をクリック）")
+          ];
+        })(),
+        cfg.order!=="sequential"&&cfg.order!=="reverse"&&ce("span",{style:{color:"#1565c0"}},
+          "（"+(cfg.order==="oddEven"?"奇数末尾→偶数末尾":"偶数末尾→奇数末尾")+"の順で配置）"),
+        cfg.order==="reverse"&&ce("span",{style:{color:"#1565c0"}},"（名簿逆順で配置）"))),
+    students.length>0&&(swapSel!==null||swappedSeats.size>0)&&ce("div",{className:"card",style:{padding:"8px 12px"}},
+      swapSel!==null&&ce("div",{className:"swap-hint"},
+        ce("span",{style:{fontSize:16}},"🔄"),
+        "席"+swapSel+"（"+(eff[swapSel]?eff[swapSel].id+" "+eff[swapSel].name:"")+"）を選択中 — 入れ替え先の学生または空席をクリック",
+        ce("button",{onClick:function(){setSwapSel(null)},style:{marginLeft:"auto",background:"#fff",border:"1px solid #ccc",borderRadius:4,padding:"2px 8px",fontSize:11,cursor:"pointer"}},"キャンセル")),
+      swappedSeats.size>0&&ce("div",{style:{marginTop:swapSel?6:0}},
+        ce("div",{style:{display:"flex",alignItems:"center",gap:8,marginBottom:4,flexWrap:"wrap"}},
+          ce("span",{style:{fontSize:12,fontWeight:600,color:"#283593"}},"未確定の変更（"+swappedSeats.size+"席）"),
+          ce("button",{onClick:repack,style:{background:"#e3f2fd",color:"#1565c0",border:"1px solid #90caf9",borderRadius:4,padding:"1px 8px",fontSize:10,cursor:"pointer"}},"⇢ 詰め直し"),
+          ce("button",{onClick:commitSwaps,style:{background:"#e8f5e9",color:"#2e7d32",border:"1px solid #a5d6a7",borderRadius:4,padding:"1px 8px",fontSize:10,cursor:"pointer"}},"✓ 確定"),
+          ce("button",{onClick:clearSwaps,style:{background:"#ffebee",color:"#c62828",border:"1px solid #ef9a9a",borderRadius:4,padding:"1px 8px",fontSize:10,cursor:"pointer"}},"全解除")),
+        swaps.length>0&&ce("div",{style:{marginTop:4}},
+          swaps.map(function(sw,i){
+            var label = sw[2] && sw[3] ? (sw[2]+" ⇄ "+sw[3]) : sw[2] ? (sw[2]+" → 席"+sw[1]) : "?";
+            return ce("span",{key:i,className:"swap-badge",onClick:function(){removeSwap(i)},title:"クリックで取消"},
+              label," ✕");
+          })))),
+    exportImgs.length>0&&ce("div",{className:"card"},
+      ce("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}},
+        ce("span",{style:{fontSize:13,fontWeight:700,color:"#1a237e"}},"生成画像（右クリック/長押しで保存）"),
+        ce("button",{onClick:function(){setExportImgs([])},style:{background:"#eee",border:"none",borderRadius:4,padding:"3px 10px",fontSize:11,cursor:"pointer"}},"閉じる")),
+      ce("div",{style:{border:"1px solid #ddd",borderRadius:6,overflow:"auto",maxHeight:400}},
+        ce("img",{src:exportImgs[0].src,alt:"座席表",style:{width:"100%",display:"block"}}))),
+    ce("div",{className:"card",style:{padding:8,overflowX:"auto"}},
+      ce("svg",{ref:svgRef,viewBox:"0 0 "+tw+" "+th,width:tw,height:th,xmlns:"http://www.w3.org/2000/svg",style:{display:"block",margin:"0 auto"}},
+        ce("rect",{width:tw,height:th,fill:"#fff"}),
+        ce("text",{x:tw-8,y:14,textAnchor:"end",fontSize:"9",fill:"#888"},room.name+"　定員 "+room.capacity+"名"),
+        ce("rect",{x:pcx-40,y:3,width:80,height:18,rx:3,fill:"#fff",stroke:"#999",strokeWidth:0.8}),
+        ce("text",{x:pcx,y:15,textAnchor:"middle",fontSize:"10",fontWeight:"bold",fill:"#333"},room.podium||"教 卓"),
+        secLabels,rowLabels,cells,aisleLabels)),
+    students.length>0&&ce("details",{className:"card"},
+      ce("summary",{style:{fontSize:12,fontWeight:600,cursor:"pointer"}},"名簿（"+students.length+"名）"),
+      ce("div",{style:{marginTop:6,columns:"220px 4",fontSize:11}},
+        students.map(function(s,i){
+          var found=null,keys=Object.keys(eff);
+          for(var ki=0;ki<keys.length;ki++) if(eff[keys[ki]]&&eff[keys[ki]].id===s.id){found=keys[ki];break;}
+          var ovFound=null;
+          if(!found){
+            var ovKeys=Object.keys(overflow);for(var oi=0;oi<ovKeys.length;oi++) if(overflow[ovKeys[oi]]&&overflow[ovKeys[oi]].id===s.id){ovFound=ovKeys[oi];break;}
+            if(!ovFound){var cvKeys=Object.keys(committedOverflow);for(var qi=0;qi<cvKeys.length;qi++) if(committedOverflow[cvKeys[qi]]&&committedOverflow[cvKeys[qi]].id===s.id){ovFound=cvKeys[qi];break;}}
+          }
+          return ce("div",{key:i,style:{padding:"1px 4px",background:found?"#f1f8e9":ovFound?"#FFEBEE":"#fff3e0",borderRadius:2,marginBottom:1}},
+            ce("b",null,s.id)," ",s.name,
+            found&&ce("span",{style:{color:"#888",float:"right"}},"席"+found),
+            ovFound&&ce("span",{style:{color:"#c62828",float:"right",fontSize:9}},"⚡詰込"),
+            !found&&!ovFound&&ce("span",{style:{color:"#e65100",float:"right",fontSize:9}},"未配置"));
+        }))),
+    showHelp&&ce("div",{style:{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:200},onClick:function(){setShowHelp(false)}},
+      ce("div",{style:{background:"#fff",borderRadius:12,padding:24,maxWidth:640,maxHeight:"85vh",overflow:"auto",boxShadow:"0 8px 30px rgba(0,0,0,.3)",margin:16},onClick:function(e){e.stopPropagation()}},
+        ce("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}},
+          ce("div",{style:{fontSize:18,fontWeight:800,color:"#1a237e"}},"使い方"),
+          ce("button",{onClick:function(){setShowHelp(false)},style:{background:"none",border:"none",fontSize:20,cursor:"pointer",color:"#999"}},"×")),
+        [["1. 教室の登録","「教室の登録・編集」で、行数、ブロック数（通路で区切られた机のまとまりの数）、各ブロックの机の椅子数を入力します。登録した教室はこのブラウザに保存されます。設定ファイルとして書き出しておくと、別のパソコンでも読み込めます。"],
+         ["2. 名簿の読み込み","学籍番号と氏名の列があるExcelまたはCSVを選択します。見出しの行と列は自動で判別します。判別できないとき、または違う列を使いたいときは、画面上で指定します。"],
+         ["3. 配置の調整","詰め方（横・縦）、左右、並び方（名簿順・逆順・学籍番号末尾の奇数偶数）、列間隔・行間隔、前後左右のskip（端から使わない行・列の数）を指定します。"],
+         ["4. 座席の入れ替え","学生をクリックして選択し、別の学生をクリックすると入れ替え、空席をクリックすると移動します。「詰め直し」は手動で動かした学生を固定して残りを詰めます。「確定」で変更を確定します。"],
+         ["5. 定員を超えたとき","「無理に詰め込む」を押すと、1席空けのために空けている椅子に、あふれた学生を配置します（赤枠）。"],
+         ["6. 画像の保存","「画像生成」で座席表のPNG画像を作成し、「ダウンロード」で保存します。"]].map(function(p,i){
+          return ce("div",{key:i},
+            ce("div",{style:{fontSize:14,fontWeight:700,color:"#1a237e",marginBottom:6}},p[0]),
+            ce("div",{style:{fontSize:12,color:"#444",marginBottom:12,lineHeight:1.6}},p[1]));
+        }),
+        ce("div",{style:{background:"#f5f5f5",borderRadius:8,padding:12,marginBottom:12}},
+          ce("div",{style:{fontSize:13,fontWeight:700,color:"#333",marginBottom:6}},"着座ルール"),
+          ce("div",{style:{fontSize:11,color:"#555",lineHeight:1.7}},
+            ce("b",null,"1席空け"),"：机ごとに1椅子おきに座席を指定します。N脚の机には (N+1)÷2 名（端数切り捨て）が座ります。",ce("br"),
+            ce("b",null,"通路側寄せ"),"：座席を通路側に、空ける椅子を壁側に寄せます。答案の配布や机間巡視がしやすくなります。",ce("br"),
+            ce("b",null,"左寄せ"),"：どの机も左端から1椅子おきに座席を指定します。",ce("br"),
+            ce("b",null,"詰めて着席"),"：すべての椅子を座席にします。")),
+        ce("div",{style:{textAlign:"center",marginTop:12}},
+          ce("button",{onClick:function(){setShowHelp(false)},style:{background:"#1a237e",color:"#fff",border:"none",borderRadius:8,padding:"8px 24px",fontSize:13,fontWeight:600,cursor:"pointer"}},"閉じる"))))
+  );
+}
+
+// =====================================================================
+// 6. 教室の登録・編集画面
+// =====================================================================
+function defToDraft(def) {
+  return { id: def.id, name: def.name, podium: def.podium, rows: def.rows, nBlocks: def.blockNames.length,
+           blockNames: def.blockNames.slice(),
+           pattern: def.tables[0].map(function(t){ return t.join(","); }),
+           cells: def.tables.map(function(row){ return row.map(function(t){ return t.join(","); }); }),
+           seating: def.seating, lean: def.lean };
+}
+function blankDraft() {
+  var cells = []; for (var r = 0; r < 10; r++) cells.push(["3","3","3"]);
+  return { id: null, name: "", podium: "教 卓", rows: 10, nBlocks: 3, blockNames: ["左","中央","右"],
+           pattern: ["3","3","3"], cells: cells, seating: "gap", lean: "aisle" };
+}
+function draftToDef(d) {
+  return { id: d.id || newId(), name: d.name.trim() || "教室", podium: d.podium.trim() || "教 卓", rows: d.rows,
+           blockNames: d.blockNames.map(function(n,i){ return String(n).trim() || String(i+1); }),
+           tables: d.cells.map(function(row){ return row.map(parseTables); }),
+           seating: d.seating, lean: d.lean };
+}
+
+function RoomPreview(props) {
+  var room = props.room, L = calcLayout(room), items = [], r, c;
+  for (r = 0; r < room.rows; r++) {
+    for (c = 0; c < room.cols; c++) {
+      var v = room.grid[r][c]; if (v === null) continue;
+      var x = L.colXArr[c], w = L.colWArr[c], y = rowY(r);
+      if (v > 0) {
+        items.push(ce("rect",{key:"s"+r+"_"+c,x:x,y:y+10,width:w,height:CH,rx:"2",fill:"#fff",stroke:"#999",strokeWidth:0.6}));
+        items.push(ce("text",{key:"n"+r+"_"+c,x:x+w/2,y:y+25,textAnchor:"middle",fontSize:"9",fill:"#1a237e"},v));
+      } else {
+        items.push(ce("rect",{key:"g"+r+"_"+c,x:x+(w-GW)/2+1,y:y+13,width:GW-2,height:CH-6,rx:"1",fill:"#e0e3ea",stroke:"#ccd0d8",strokeWidth:0.3}));
+      }
+    }
+    items.push(ce("text",{key:"rl"+r,x:10,y:rowY(r)+25,textAnchor:"middle",fontSize:"9",fontWeight:"bold",fill:"#1a237e"},r+1));
+  }
+  var secs = room.sections, mid = secs[Math.floor(secs.length/2)];
+  var pcx = (L.colXArr[mid.s]+L.colXArr[mid.e]+L.colWArr[mid.e])/2;
+  return ce("svg",{viewBox:"0 0 "+L.tw+" "+L.th,width:L.tw,height:L.th,xmlns:"http://www.w3.org/2000/svg",style:{display:"block",margin:"0 auto"}},
+    ce("rect",{width:L.tw,height:L.th,fill:"#fff"}),
+    ce("rect",{x:pcx-40,y:3,width:80,height:18,rx:3,fill:"#fff",stroke:"#999",strokeWidth:0.8}),
+    ce("text",{x:pcx,y:15,textAnchor:"middle",fontSize:"10",fontWeight:"bold",fill:"#333"},room.podium),
+    secs.map(function(sec,si){
+      var sx = (L.colXArr[sec.s]+L.colXArr[sec.e]+L.colWArr[sec.e])/2;
+      return ce("text",{key:"sec"+si,x:sx,y:HDR-6,textAnchor:"middle",fontSize:"8",fill:"#666"},sec.name);
+    }),
+    items);
+}
+
+function RoomEditor(props) {
+  var rooms = props.rooms;
+  var _d = useState(function(){ return rooms.length ? defToDraft(rooms[0]) : blankDraft(); }), draft = _d[0], setDraft = _d[1];
+  var _msg = useState(""), msg = _msg[0], setMsg = _msg[1];
+  var _del = useState(false), askDel = _del[0], setAskDel = _del[1];
+  var impRef = useRef(null);
+
+  function patch(o) { setDraft(function(p){ var n={}; for(var k in p) n[k]=p[k]; for(var k2 in o) n[k2]=o[k2]; return n; }); setMsg(""); setAskDel(false); }
+  function setRows(v) {
+    v = Math.max(1, Math.min(40, v || 1));
+    var cells = draft.cells.slice(0, v);
+    while (cells.length < v) cells.push(draft.pattern.slice());
+    patch({ rows: v, cells: cells });
+  }
+  function setNBlocks(v) {
+    v = Math.max(1, Math.min(8, v || 1));
+    var names = defaultBlockNames(v);
+    var pattern = draft.pattern.slice(0, v); while (pattern.length < v) pattern.push("3");
+    var cells = draft.cells.map(function(row){ var o = row.slice(0, v); while (o.length < v) o.push("3"); return o; });
+    patch({ nBlocks: v, blockNames: names, pattern: pattern, cells: cells });
+  }
+  function setArr(key, i, val) { var a = draft[key].slice(); a[i] = val; var o = {}; o[key] = a; patch(o); }
+  function applyPattern() { var cells = []; for (var r = 0; r < draft.rows; r++) cells.push(draft.pattern.slice()); patch({ cells: cells }); }
+  function setCell(r, b, val) { var cells = draft.cells.map(function(row){ return row.slice(); }); cells[r][b] = val; patch({ cells: cells }); }
+
+  var previewDef = useMemo(function(){ return draftToDef(draft); }, [draft]);
+  var preview = useMemo(function(){ return generateRoomG(previewDef, 0); }, [previewDef]);
+  var chairs = 0;
+  previewDef.tables.forEach(function(row){ row.forEach(function(t){ t.forEach(function(n){ chairs += n; }); }); });
+
+  function saveDraft() {
+    if (!draft.name.trim()) { setMsg("教室名を入力してください。"); return; }
+    if (preview.capacity < 1) { setMsg("机が1つもありません。椅子数を入力してください。"); return; }
+    var def = draftToDef(draft), found = false;
+    var next = rooms.map(function(rm){ if (rm.id === def.id) { found = true; return def; } return rm; });
+    if (!found) next.push(def);
+    var ok = props.setRooms(next);
+    setDraft(defToDraft(def));
+    setMsg(ok ? "保存しました（定員 " + preview.capacity + "名）。" : "この画面では使えますが、ブラウザへの保存はできませんでした。設定ファイルを書き出して保管してください。");
+    props.setRoomId(def.id);
+  }
+  function removeDraft() {
+    if (!askDel) { setAskDel(true); return; }
+    var next = rooms.filter(function(rm){ return rm.id !== draft.id; });
+    props.setRooms(next);
+    setDraft(next.length ? defToDraft(next[0]) : blankDraft());
+    setAskDel(false); setMsg("削除しました。");
+  }
+  function duplicate() { var d = defToDraft(draftToDef(draft)); d.id = null; d.name = draft.name + "（コピー）"; setDraft(d); setMsg("コピーを編集中です。保存すると別の教室として登録されます。"); }
+  function exportJson() {
+    var blob = new Blob([JSON.stringify({ app: "seating-general", version: 1, rooms: rooms }, null, 1)], { type: "application/json" });
+    var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "教室データ.json"; a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1000);
+  }
+  function importJson(e) {
+    var file = e.target.files && e.target.files[0]; if (!file) return;
+    var rd = new FileReader();
+    rd.onload = function(ev) {
+      try {
+        var obj = JSON.parse(ev.target.result);
+        var list = (Array.isArray(obj) ? obj : obj.rooms || []).map(normalizeDef).filter(Boolean);
+        if (!list.length) { setMsg("教室データが見つかりませんでした。"); return; }
+        var next = rooms.slice();
+        list.forEach(function(def){
+          var i = -1; next.forEach(function(rm, k){ if (rm.id === def.id) i = k; });
+          if (i >= 0) next[i] = def; else next.push(def);
+        });
+        props.setRooms(next);
+        setDraft(defToDraft(list[0]));
+        setMsg(list.length + "教室を読み込みました。");
+      } catch (err) { setMsg("設定ファイルを読み込めませんでした。"); }
+    };
+    rd.readAsText(file);
+    e.target.value = "";
+  }
+
+  var isNew = !draft.id || !rooms.some(function(rm){ return rm.id === draft.id; });
+  var blockIdx = []; for (var b = 0; b < draft.nBlocks; b++) blockIdx.push(b);
+
+  return ce("div",null,
+    ce("div",{className:"card"},
+      ce("div",{className:"sec-title"},"登録済みの教室"),
+      ce("div",{style:{display:"flex",flexWrap:"wrap",gap:4,alignItems:"center"}},
+        rooms.map(function(rm){
+          return ce("button",{key:rm.id,className:"btn-room "+(rm.id===draft.id?"active":"inactive"),
+            onClick:function(){ setDraft(defToDraft(rm)); setMsg(""); setAskDel(false); }},rm.name);
+        }),
+        ce("button",{className:"btn-room",style:{background:"#e3f2fd",color:"#1565c0",border:"2px dashed #90caf9"},
+          onClick:function(){ setDraft(blankDraft()); setMsg(""); setAskDel(false); }},"＋ 新しい教室")),
+      ce("div",{style:{display:"flex",flexWrap:"wrap",gap:6,marginTop:10}},
+        ce("input",{ref:impRef,type:"file",accept:".json",onChange:importJson,style:{display:"none"}}),
+        ce("button",{className:"btn-sub",onClick:exportJson},"設定ファイルの書き出し"),
+        ce("button",{className:"btn-sub",onClick:function(){impRef.current&&impRef.current.click()}},"設定ファイルの読み込み")),
+      ce("div",{className:"note",style:{marginTop:6}},"教室データはこのブラウザに保存されます。別のパソコンで使うとき、他の人に渡すときは設定ファイルを書き出してください。")),
+    ce("div",{className:"card"},
+      ce("div",{className:"sec-title"},isNew?"新しい教室の登録":"教室の編集"),
+      ce("div",{className:"ctrl-row"},
+        ce("div",null,ce("span",{className:"ctrl-label"},"教室名"),
+          ce("input",{className:"ctrl-text",style:{width:160},value:draft.name,placeholder:"例：3号館201",onChange:function(e){patch({name:e.target.value})}})),
+        ce("div",null,ce("span",{className:"ctrl-label"},"教卓の表示"),
+          ce("input",{className:"ctrl-text",style:{width:100},value:draft.podium,onChange:function(e){patch({podium:e.target.value})}})),
+        ce("div",null,ce("span",{className:"ctrl-label"},"行数（前から後ろ）"),
+          ce("input",{type:"number",className:"ctrl-num",min:1,max:40,value:draft.rows,onChange:function(e){setRows(parseInt(e.target.value))}})),
+        ce("div",null,ce("span",{className:"ctrl-label"},"ブロック数"),
+          ce("input",{type:"number",className:"ctrl-num",min:1,max:8,value:draft.nBlocks,onChange:function(e){setNBlocks(parseInt(e.target.value))}}))),
+      ce("div",{className:"note",style:{marginTop:6}},"ブロックは、通路で区切られた机のまとまりです。通路が2本あれば3ブロックになります。"),
+      ce("div",{style:{marginTop:12,fontSize:12,fontWeight:700,color:"#333"}},"1行あたりの机の構成"),
+      ce("div",{className:"note"},"机1台の椅子数を入力します。1つのブロックに机が複数並ぶときはカンマで区切ります（例：3人掛けが2台 → 3,3）。独立机は 1,1,1 のように入力します。"),
+      ce("div",{style:{overflowX:"auto",marginTop:6}},
+        ce("table",{className:"grid-edit"},
+          ce("tbody",null,
+            ce("tr",null,ce("th",null,"ブロック名"),
+              blockIdx.map(function(b){ return ce("td",{key:b},ce("input",{value:draft.blockNames[b],onChange:function(e){setArr("blockNames",b,e.target.value)}})); })),
+            ce("tr",null,ce("th",null,"机の椅子数"),
+              blockIdx.map(function(b){ return ce("td",{key:b},ce("input",{value:draft.pattern[b],inputMode:"numeric",onChange:function(e){setArr("pattern",b,e.target.value)}})); }))))),
+      ce("button",{className:"btn-sub",style:{marginTop:8},onClick:applyPattern},"この構成を全行に適用"),
+      ce("div",{className:"ctrl-row",style:{marginTop:14}},
+        ce("div",null,ce("span",{className:"ctrl-label"},"着座ルール"),
+          ce("select",{className:"ctrl-select",value:draft.seating,onChange:function(e){patch({seating:e.target.value})}},
+            ce("option",{value:"gap"},"1席空け"),ce("option",{value:"full"},"詰めて着席（全席使用）"))),
+        draft.seating==="gap"&&ce("div",null,ce("span",{className:"ctrl-label"},"座席の寄せ方"),
+          ce("select",{className:"ctrl-select",value:draft.lean,onChange:function(e){patch({lean:e.target.value})}},
+            ce("option",{value:"aisle"},"通路側寄せ"),ce("option",{value:"left"},"左寄せ")))),
+      ce("details",{style:{marginTop:14}},
+        ce("summary",{style:{fontSize:12,fontWeight:700,color:"#333",cursor:"pointer"}},"行ごとの調整（最前列だけ机が少ない場合など）"),
+        ce("div",{className:"note",style:{marginTop:4}},"机がない場所は 0 を入力します。"),
+        ce("div",{style:{overflowX:"auto",marginTop:6}},
+          ce("table",{className:"grid-edit"},
+            ce("tbody",null,
+              ce("tr",null,ce("th",null,"行"),blockIdx.map(function(b){ return ce("th",{key:b},draft.blockNames[b]); })),
+              draft.cells.map(function(row,r){
+                return ce("tr",{key:r},ce("th",null,r+1),
+                  blockIdx.map(function(b){ return ce("td",{key:b},ce("input",{value:row[b],inputMode:"numeric",onChange:function(e){setCell(r,b,e.target.value)}})); }));
+              }))))),
+      ce("div",{style:{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginTop:14}},
+        ce("button",{className:"btn-export",onClick:saveDraft},isNew?"登録":"上書き保存"),
+        !isNew&&ce("button",{className:"btn-sub",onClick:duplicate},"複製"),
+        !isNew&&ce("button",{className:"btn-sub",style:{color:"#c62828",borderColor:"#ef9a9a"},onClick:removeDraft},askDel?"もう一度押すと削除":"削除"),
+        !isNew&&ce("button",{className:"btn-sub",style:{background:"#e8f5e9",color:"#2e7d32",borderColor:"#a5d6a7"},onClick:function(){props.useRoom(draft.id)}},"この教室で座席表を作る")),
+      msg&&ce("div",{style:{fontSize:12,color:"#1565c0",marginTop:8}},msg)),
+    ce("div",{className:"card",style:{padding:8}},
+      ce("div",{style:{fontSize:12,fontWeight:700,color:"#1a237e",padding:"4px 6px"}},"プレビュー　椅子 "+chairs+"脚／定員 "+preview.capacity+"名"),
+      ce("div",{style:{overflowX:"auto"}},ce(RoomPreview,{room:preview}))));
+}
+
+// =====================================================================
+// 7. 全体
+// =====================================================================
+function App() {
+  var _rooms = useState(loadRooms), rooms = _rooms[0], setRoomsRaw = _rooms[1];
+  var _tab = useState("seat"), tab = _tab[0], setTab = _tab[1];
+  var _rid = useState(function(){ return rooms.length ? rooms[0].id : null; }), roomId = _rid[0], setRoomId = _rid[1];
+  function setRooms(next) { setRoomsRaw(next); return saveRooms(next); }
+  var def = null;
+  rooms.forEach(function(rm){ if (rm.id === roomId) def = rm; });
+  if (!def && rooms.length) def = rooms[0];
+  var curId = def ? def.id : null;
+
+  return ce("div",null,
+    ce("div",{className:"header"},
+      ce("div",null,
+        ce("div",{style:{fontSize:17,fontWeight:700}},"座席指定システム（汎用版）"),
+        ce("div",{style:{fontSize:11,opacity:0.8}},def?def.name:"教室未登録"))),
+    ce("div",{className:"tabs"},
+      ce("button",{className:"tab"+(tab==="seat"?" on":""),onClick:function(){setTab("seat")}},"座席表の作成"),
+      ce("button",{className:"tab"+(tab==="rooms"?" on":""),onClick:function(){setTab("rooms")}},"教室の登録・編集")),
+    ce("div",{style:{display:tab==="seat"?"block":"none"}},
+      def?ce(SeatScreen,{rooms:rooms,roomId:curId,def:def,setRoomId:setRoomId,goRooms:function(){setTab("rooms")}}):
+        ce("div",{className:"card",style:{fontSize:13,color:"#555"}},"教室が登録されていません。「教室の登録・編集」で教室を登録してください。")),
+    tab==="rooms"&&ce(RoomEditor,{rooms:rooms,setRooms:setRooms,setRoomId:setRoomId,useRoom:function(id){setRoomId(id);setTab("seat");}})
+  );
+}
+ReactDOM.createRoot(document.getElementById("root")).render(ce(App,null));
+</script>
+</body>
+</html>

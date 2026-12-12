@@ -25,6 +25,19 @@ GitHub Pages: `https://ke-yamamoto-hokuriku.github.io/seat-assignment/`
 - **Admin Ver.2.0** (2026.04.07) — 棟グループ対応、並べ替え、エクスポート修正（ユーティリティ関数・sameAs/パーティション子の完全データ出力）、ダウンロード機能、UIリンク
 - **Admin Ver.1.0** (2026.04.07) — 初版リリース
 
+### 汎用版 Ver.履歴
+- **汎用版 Ver.1.0** (2026.12.12) — 初版。教室を利用者が登録できる単独ファイル版（seating_general.html）
+
+## 汎用版（seating_general.html）
+他大学など、北陸大学以外の教室で使うための単独ファイル版。index.html・rooms_physical.js とは独立しており、互いに影響しない。
+URL: `https://ke-yamamoto-hokuriku.github.io/seat-assignment/seating_general.html`
+
+- **教室の登録**: 行数・ブロック数・机ごとの椅子数を画面で入力（行ごとの調整可）。ブラウザ内（localStorage）に保存し、設定ファイル（JSON）で書き出し・読み込み
+- **着座ルール**: 教室ごとに「1席空け／詰めて着席」「通路側寄せ／左寄せ」を選択。通路側寄せは index.html の rect 教室と同じ規則
+- **名簿**: Excel・CSV。見出し行と学籍番号・氏名の列を自動判別し、画面で変更可。科目名・担当教員は手入力
+- **描画・配置**: index.html Ver.2.8 と同じ定数・計算式（入れ替え、詰め直し、確定、無理に詰め込む、PNG出力）
+- **未対応**: 扇型教室、棟別表示、パーティション、sameAs、中央4席除外、分割出力
+
 ## 対応教室
 
 | 教室 | 定員 | 形状 | タイプ | 棟 | 備考 |
@@ -173,6 +186,7 @@ seat-assignment/
 ├── index.html          ← アプリ本体（UI＋描画＋配置ロジック）★GitHub Pages
 ├── rooms_physical.js   ← 教室物理データ＋generateRoom()　　★GitHub Pages
 ├── admin.html          ← 管理者画面（ローカル専用・サーバ不要）
+├── seating_general.html ← 汎用版（単独ファイルで動作）　　　　　　★GitHub Pages
 └── README.md           ← このファイル
 ```
 
