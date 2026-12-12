@@ -27,6 +27,7 @@ GitHub Pages: `https://ke-yamamoto-hokuriku.github.io/seat-assignment/`
 
 ### 汎用版 Ver.履歴
 - **汎用版 Ver.1.0** (2026.12.12) — 初版。教室を利用者が登録できる単独ファイル版（seating_general.html）
+- **リンク追加** (2026.12.12) — index.html と seating_general.html のフッターに相互リンクを追加（バージョン番号は据え置き）
 
 ## 汎用版（seating_general.html）
 他大学など、北陸大学以外の教室で使うための単独ファイル版。index.html・rooms_physical.js とは独立しており、互いに影響しない。
